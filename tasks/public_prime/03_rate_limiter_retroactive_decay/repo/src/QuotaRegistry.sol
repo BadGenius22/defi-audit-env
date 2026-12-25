@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.24;
 
-/// @title CrossChainQuotaGuard
-/// @notice Stateless linear-decay rolling transfer quota guard keyed by (caller, routeId, isOutbound).
+import {QuotaMath} from "./QuotaMath.sol";
+
+/// @title QuotaRegistry
+/// @notice Rolling linear-decay quota storage keyed by (caller, routeId, isOutbound).
 /// Conventions:
-/// - `limit == 0`: unlimited route (no cap enforced).
-/// - `window == 0` (with `limit > 0`): per-transaction cap only (no rolling state accumulated).
-contract CrossChainQuotaGuard {
+/// - `limit == 0`: unlimited route.
+/// - `window == 0` (with `limit > 0`): per-transaction cap only.
+contract QuotaRegistry {
     struct QuotaBucket {
         uint256 limit;
         uint256 window;
@@ -66,7 +68,7 @@ contract CrossChainQuotaGuard {
         emit QuotaConfigured(caller, routeId, isOutbound, newLimit, newWindow);
     }
 
-    function consume(uint32 routeId, bool isOutbound, uint256 amount) external onlyRegistered {
+    function consumeQuota(uint32 routeId, bool isOutbound, uint256 amount) external onlyRegistered {
         bytes32 key = bucketKey(msg.sender, routeId, isOutbound);
         QuotaBucket storage bucket = _buckets[key];
 
@@ -81,7 +83,7 @@ contract CrossChainQuotaGuard {
         }
 
         uint256 inFlight = _currentInFlight(bucket);
-        require(inFlight + amount <= bucket.limit, "QUOTA_EXCEEDED");
+        require(amount <= bucket.limit && inFlight <= bucket.limit - amount, "QUOTA_EXCEEDED");
         bucket.amountInFlight = inFlight + amount;
         bucket.lastUpdated = block.timestamp;
         emit QuotaConsumed(msg.sender, routeId, isOutbound, amount);
@@ -114,7 +116,7 @@ contract CrossChainQuotaGuard {
         if (elapsed >= bucket.window) {
             return 0;
         }
-        uint256 decay = (bucket.limit * elapsed) / bucket.window;
+        uint256 decay = QuotaMath.calculateDecay(bucket.limit, elapsed, bucket.window);
         return bucket.amountInFlight > decay ? bucket.amountInFlight - decay : 0;
     }
 }

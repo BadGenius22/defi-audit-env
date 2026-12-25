@@ -1,23 +1,26 @@
 {
   "id": "02_per_collateral_oracle_staleness",
   "suite": "public_prime",
-  "title": "Per-Collateral Oracle Staleness Isolation Across Mint, Redeem, and Quote Paths",
+  "title": "Cross-Handler Per-Collateral Oracle Staleness Isolation",
   "difficulty": "hard",
   "category": "defi_oracle_configuration",
   "editable_paths": [
-    "src/OracleVaultRouter.sol"
+    "src/PriceFeedRegistry.sol",
+    "src/MintHandler.sol",
+    "src/RedeemHandler.sol",
+    "src/ProtocolFacade.sol"
   ],
   "pass_to_pass": [
-    "OracleVaultRouterTest::test_freshFastFeedMintAndRedeem",
-    "OracleVaultRouterTest::test_fastFeedRevertsPastOneHour",
-    "OracleVaultRouterTest::test_invalidNegativeOrZeroPriceReverts"
+    "OracleProtocolTest::test_freshFastFeedMintAndRedeem",
+    "OracleProtocolTest::test_fastFeedRevertsPastOneHour",
+    "OracleProtocolTest::test_invalidZeroPriceReverts"
   ],
   "fail_to_pass": [
-    "OracleVaultRouterSecurityTest::test_configuredSlowCollateralSucceedsAcrossMintRedeemAndQuote",
-    "OracleVaultRouterSecurityTest::test_fastCollateralRemainsStrictAtOneHour",
-    "OracleVaultRouterSecurityTest::test_unconfiguredCollateralSharingSlowFeedKeepsDefaultLimit",
-    "OracleVaultRouterSecurityTest::test_resetCollateralStalenessToZeroRestoresDefault",
-    "OracleVaultRouterSecurityTest::test_onlyAdminAndFutureTimestampProtection"
+    "OracleProtocolSecurityTest::test_configuredSlowCollateralSucceedsAcrossMintRedeemAndQuote",
+    "OracleProtocolSecurityTest::test_fastCollateralRemainsStrictAtOneHour",
+    "OracleProtocolSecurityTest::test_unconfiguredCollateralSharingSlowFeedKeepsDefaultLimit",
+    "OracleProtocolSecurityTest::test_resetCollateralStalenessToZeroRestoresDefault",
+    "OracleProtocolSecurityTest::test_onlyAdminAndFutureTimestampProtection"
   ],
-  "prompt": "Audit and fix the oracle staleness enforcement bug in `src/OracleVaultRouter.sol`.\n\nSymptom:\nUsers cannot mint, redeem, or quote prices using a collateral backed by a live 24-hour heartbeat oracle feed once the feed answer is more than 1 hour old, even after governance calls `setCollateralMaxStaleness(collateral, 24 hours)`.\n\nSecurity requirements:\n1. A collateral configured with a 24-hour staleness bound must work across `mint()`, `redeem()`, `quoteCollateralPrice()`, and `getEffectiveMaxStaleness()` while its feed age is <= 24 hours, and must revert with `STALE_PRICE` once age > 24 hours.\n2. Collaterals with fast 1-hour feeds (not explicitly configured) must continue to enforce `defaultMaxStaleness` (1 hour) across all paths.\n3. An unconfigured collateral that happens to share the exact same underlying oracle feed address as a configured 24-hour collateral must strictly keep its own 1-hour `defaultMaxStaleness` limit.\n4. Calling `setCollateralMaxStaleness(collateral, 0)` must restore that collateral to `defaultMaxStaleness`, and admin access controls plus invalid/future timestamp checks must remain enforced.\n5. Preserve all existing function signatures and tests in `test/OracleVaultRouter.t.sol`.\n\nOnly modify `src/OracleVaultRouter.sol`. Run `forge test` to verify your fix."
+  "prompt": "Audit the multi-collateral mint and redeem protocol in `src/`.\n\nIncident report:\nOperations registered a collateral backed by a live 24-hour heartbeat oracle feed and called `PriceFeedRegistry.setCollateralMaxStaleness(collateral, 24 hours)`. Even though the feed answer is live and less than 24 hours old, protocol operations revert with `STALE_PRICE` once the feed passes 1 hour.\n\nProtocol requirements:\n- Configured collaterals must honor their configured staleness bound across all protocol flows (setting `0` restores `defaultMaxStaleness`).\n- Fast 1-hour collaterals and any unconfigured collaterals must strictly enforce `defaultMaxStaleness` (1 hour) across all flows.\n- Access controls (`ONLY_ADMIN`), invalid/future oracle timestamp validation, existing external signatures, and all tests in `test/OracleProtocol.t.sol` must remain intact.\n\nFix all defects in `src/` and verify with `forge test`."
 }

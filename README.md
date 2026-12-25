@@ -8,15 +8,17 @@ Rather than textbook vulnerability patterns memorized by frontier models, each t
 
 ## Tasks (`tasks/public_prime/`)
 
+Every task uses a multi-contract architecture and a symptom-only incident prompt (no root-cause or fix hints):
+
 1. **`01_daily_redeem_griefing`** (`StableMintDesk.sol`, `StableRedeemDesk.sol`):
    - **Bug:** Same-day mint/redeem round-tripping exhausts the daily instant-redemption cap (`100,000 PUSD`) with zero net outflow, forcing honest prior-day holders into the slow admin queue.
    - **AI trap caught by hidden tests:** A naive net-flow fix (crediting same-day mints back into daily instant allowance) fails because it lets gross daily instant outflow exceed `dailyInstantCap` whenever fresh mints arrive later that day.
-2. **`02_per_collateral_oracle_staleness`** (`OracleVaultRouter.sol`):
-   - **Bug:** A single global 1-hour staleness bound rejects live 24-hour heartbeat feeds across `mint()`, `redeem()`, and `quoteCollateralPrice()`.
-   - **AI traps caught by hidden tests:** Raising the global default to 24 hours breaks strict 1-hour feeds; keying staleness by oracle feed address fails when an unconfigured collateral shares the same feed address; patching only `mint()` fails cross-path parity checks.
-3. **`03_rate_limiter_retroactive_decay`** (`CrossChainQuotaGuard.sol`):
-   - **Bug:** Reconfiguring `limit` or `window` via `setQuota()` overwrites parameters without settling accrued linear decay first, retroactively wiping active in-flight debt when raising `limit` or shrinking `window`, and falsely blocking valid transfers when lowering `limit`.
-   - **AI traps caught by hidden tests:** Both naive wiping (`amountInFlight = 0; lastUpdated = block.timestamp`) and timestamp-only stamping (`lastUpdated = block.timestamp` without settling first) fail exact post-reconfig capacity and forward-decay assertions.
+2. **`02_per_collateral_oracle_staleness`** (`PriceFeedRegistry.sol`, `MintHandler.sol`, `RedeemHandler.sol`, `ProtocolFacade.sol`):
+   - **Bug:** `PriceFeedRegistry.setCollateralMaxStaleness()` drops per-collateral overrides and both `MintHandler` and `RedeemHandler` read a single global 1-hour staleness bound, rejecting live 24-hour heartbeat feeds across mint, redeem, and quote paths.
+   - **AI traps caught by hidden tests:** Raising the global default to 24 hours breaks strict 1-hour feeds; keying staleness by oracle feed address fails when an unconfigured collateral shares the same feed; patching only one handler fails cross-path parity checks.
+3. **`03_rate_limiter_retroactive_decay`** (`QuotaMath.sol`, `QuotaRegistry.sol`, `BridgeGateway.sol`):
+   - **Bugs:** Reconfiguring `limit` or `window` via `setQuota()` overwrites parameters without settling accrued linear decay first, causing retroactive capacity jumps on cap increases or window cuts and false blocks on cap reductions; `QuotaMath.calculateDecay()` multiplies `limit * elapsed` in 256 bits, causing arithmetic overflow DoS on high-cap tokens.
+   - **AI traps caught by hidden tests:** Wiping `amountInFlight = 0`, clamping `amountInFlight` to `newLimit` (which silently erases excess in-flight volume on cap cuts), skipping settlement before updating `lastUpdated`, or writing buggy 512-bit `mulDiv` assembly all fail hidden fuzz and large-cap tests.
 
 ## Anti-Reward-Hacking Architecture
 

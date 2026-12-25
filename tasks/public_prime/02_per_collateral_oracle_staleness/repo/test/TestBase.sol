@@ -6,7 +6,6 @@ interface Vm {
     function startPrank(address) external;
     function stopPrank() external;
     function warp(uint256) external;
-    function expectRevert() external;
     function expectRevert(bytes calldata) external;
 }
 
@@ -15,9 +14,5 @@ abstract contract TestBase {
 
     function assertEq(uint256 a, uint256 b, string memory err) internal pure {
         require(a == b, err);
-    }
-
-    function assertTrue(bool cond, string memory err) internal pure {
-        require(cond, err);
     }
 }
