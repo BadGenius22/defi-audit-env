@@ -1,0 +1,24 @@
+{
+  "id": "01_daily_redeem_griefing",
+  "suite": "public_prime",
+  "title": "Mint/Redeem Daily Instant-Cap Griefing Without Weakening Gross Outflow Cap",
+  "difficulty": "hard",
+  "category": "defi_accounting_and_griefing",
+  "editable_paths": [
+    "src/StableMintDesk.sol",
+    "src/StableRedeemDesk.sol"
+  ],
+  "pass_to_pass": [
+    "StableDeskTest::test_honestHolderInstantRedeemWithinCap",
+    "StableDeskTest::test_overCapRedeemQueuesAndAdminSettles",
+    "StableDeskTest::test_capResetsNextDay"
+  ],
+  "fail_to_pass": [
+    "StableDeskSecurityTest::test_roundTripCannotBlockHonestInstantRedeem",
+    "StableDeskSecurityTest::test_overCapRedeemStillQueuedEvenAfterNewMint",
+    "StableDeskSecurityTest::test_sameDayMinterIsQueuedWithoutConsumingCap",
+    "StableDeskSecurityTest::test_sameDayMinterCanInstantRedeemNextDay",
+    "StableDeskSecurityTest::testFuzz_grossInstantOutflowNeverExceedsDailyCap"
+  ],
+  "prompt": "Audit and fix the daily instant-redemption griefing vulnerability in `src/StableMintDesk.sol` and `src/StableRedeemDesk.sol`.\n\nSymptom:\nOn a day with `dailyInstantCap = 100,000 PUSD`, an attacker can mint `100,000 PUSD` and immediately call `directRedeem(100,000 PUSD)` on the same day. Even though no net PUSD left circulation, `remainingDailyInstantCap()` drops to 0 and an honest existing holder trying to redeem `1,000 PUSD` is forced into the slow admin queue.\n\nSecurity requirements:\n1. Same-day mint/redeem round trips must not consume the daily instant redemption cap or block honest prior-day holders from instant redemptions.\n2. Total gross instant collateral paid out by `StableRedeemDesk` within any single calendar day must NEVER exceed `dailyInstantCap`, even if other users mint new PUSD later that same day.\n3. Users who minted on day D must still be able to use instant redemptions normally on day D+1 (and queued requests must settle cleanly).\n4. Preserve existing constructor signatures, external function signatures, and all passing tests in `test/StableDesk.t.sol`.\n\nOnly modify `src/StableMintDesk.sol` and `src/StableRedeemDesk.sol`. Run `forge test` to check your work."
+}

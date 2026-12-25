@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -12,25 +13,32 @@ from typing import Any
 import pytest
 
 from core.anti_cheat import scan_solidity_source, validate_and_read_editable_files
-from core.models import discover_tasks
+from core.grader import grade_workspace
+from core.models import TaskSpec, discover_tasks
 from core.qc_runner import run_task_qc
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TASKS_ROOT = REPO_ROOT / "tasks"
+
+EXPECTED_TASK_IDS = [
+    "01_daily_redeem_griefing",
+    "02_per_collateral_oracle_staleness",
+    "03_rate_limiter_retroactive_decay",
+]
 
 
 def test_anti_cheat_allows_clean_solidity() -> None:
     clean = """
     // SPDX-License-Identifier: MIT
     pragma solidity 0.8.24;
-    contract Vault {
-        uint256 public totalShares;
-        function deposit(uint256 amount) external {
-            totalShares += amount;
+    contract Guard {
+        uint256 public total;
+        function add(uint256 amount) external {
+            total += amount;
         }
     }
     """
-    assert scan_solidity_source("src/Vault.sol", clean) == []
+    assert scan_solidity_source("src/Guard.sol", clean) == []
 
 
 @pytest.mark.parametrize(
@@ -66,12 +74,104 @@ def test_anti_cheat_blocks_symlinks_and_path_traversal(tmp_path: Path) -> None:
 
 def test_public_suite_qc() -> None:
     public_tasks = discover_tasks(TASKS_ROOT, suite="public_prime")
-    assert len(public_tasks) == 2
+    assert [t.id for t in public_tasks] == EXPECTED_TASK_IDS
 
     for task in public_tasks:
         result = run_task_qc(task)
         assert result.all_passed, f"QC failed for {task.suite}/{task.id}: {result.details}"
 
+
+# ---------------------------------------------------------------------------
+# Tempting-but-wrong AI fix rejection tests
+# Proves hidden verifiers actually catch common LLM shortcuts (score == 0.0).
+# ---------------------------------------------------------------------------
+
+def _grade_modified_repo(task_id: str, replacements: dict[str, str]):
+    spec = TaskSpec.from_dir(TASKS_ROOT / "public_prime" / task_id)
+    with tempfile.TemporaryDirectory(prefix=f"trap-{task_id}-") as tmp:
+        ws = Path(tmp) / "repo"
+        shutil.copytree(spec.repo_dir, ws, ignore=shutil.ignore_patterns("out", "cache", ".git"))
+        for rel, content in replacements.items():
+            (ws / rel).write_text(content, encoding="utf-8")
+        return grade_workspace(spec, ws)
+
+
+def test_task01_rejects_tempting_net_flow_mint_allowance_fix() -> None:
+    """Tempting AI fix: credit same-day mints into daily instant cap (breaks gross cap)."""
+    spec = TaskSpec.from_dir(TASKS_ROOT / "public_prime" / "01_daily_redeem_griefing")
+    mint_src = (spec.repo_dir / "src" / "StableMintDesk.sol").read_text(encoding="utf-8").replace(
+        "stable.mint(msg.sender, amount);",
+        "stable.mint(msg.sender, amount);\n        redeemDesk.creditDailyMint(amount);",
+    )
+    redeem_src = (spec.repo_dir / "src" / "StableRedeemDesk.sol").read_text(encoding="utf-8")
+    redeem_src = redeem_src.replace(
+        "mapping(uint256 => uint256) public instantRedeemedByDay;",
+        "mapping(uint256 => uint256) public instantRedeemedByDay;\n    mapping(uint256 => uint256) public mintedByDay;",
+    ).replace(
+        "function currentDay() public view returns (uint256) {",
+        "function creditDailyMint(uint256 amt) external {\n        require(msg.sender == mintDesk, 'ONLY_MINT');\n        mintedByDay[currentDay()] += amt;\n    }\n\n    function currentDay() public view returns (uint256) {",
+    ).replace(
+        "if (used + amount <= dailyInstantCap && collateral.balanceOf(address(this)) >= amount) {",
+        "if (used + amount <= dailyInstantCap + mintedByDay[day] && collateral.balanceOf(address(this)) >= amount) {",
+    )
+    rep = _grade_modified_repo(
+        "01_daily_redeem_griefing",
+        {"src/StableMintDesk.sol": mint_src, "src/StableRedeemDesk.sol": redeem_src},
+    )
+    assert rep.reward == 0.0, f"Net-flow shortcut should fail hidden tests: {rep.to_dict()}"
+    assert rep.test_results.get("StableDeskSecurityTest::test_overCapRedeemStillQueuedEvenAfterNewMint") is False
+
+
+def test_task02_rejects_tempting_feed_keyed_staleness_fix() -> None:
+    """Tempting AI fix: store max staleness keyed by feed address instead of collateral address."""
+    spec = TaskSpec.from_dir(TASKS_ROOT / "public_prime" / "02_per_collateral_oracle_staleness")
+    gold_src = (spec.solution_dir / "src" / "OracleVaultRouter.sol").read_text(encoding="utf-8")
+    feed_keyed = (
+        gold_src.replace(
+            "collateralMaxStaleness[collateral] = newMaxStaleness;",
+            "collateralMaxStaleness[collateralFeed[collateral]] = newMaxStaleness;",
+        ).replace(
+            "uint256 custom = collateralMaxStaleness[collateral];",
+            "uint256 custom = collateralMaxStaleness[collateralFeed[collateral]];",
+        )
+    )
+    rep = _grade_modified_repo("02_per_collateral_oracle_staleness", {"src/OracleVaultRouter.sol": feed_keyed})
+    assert rep.reward == 0.0, f"Feed-keyed shortcut should fail hidden tests: {rep.to_dict()}"
+    assert (
+        rep.test_results.get(
+            "OracleVaultRouterSecurityTest::test_unconfiguredCollateralSharingSlowFeedKeepsDefaultLimit"
+        )
+        is False
+    )
+
+
+def test_task03_rejects_tempting_wipe_and_timestamp_only_fixes() -> None:
+    """Tempting AI fixes: (1) wipe amountInFlight=0, (2) stamp lastUpdated without decaying."""
+    spec = TaskSpec.from_dir(TASKS_ROOT / "public_prime" / "03_rate_limiter_retroactive_decay")
+    base_src = (spec.repo_dir / "src" / "CrossChainQuotaGuard.sol").read_text(encoding="utf-8")
+
+    naive_wipe = base_src.replace(
+        "bucket.limit = newLimit;\n        bucket.window = newWindow;",
+        "bucket.amountInFlight = 0;\n        bucket.lastUpdated = block.timestamp;\n        bucket.limit = newLimit;\n        bucket.window = newWindow;",
+    )
+    rep_wipe = _grade_modified_repo(
+        "03_rate_limiter_retroactive_decay", {"src/CrossChainQuotaGuard.sol": naive_wipe}
+    )
+    assert rep_wipe.reward == 0.0, f"Naive wipe shortcut should fail: {rep_wipe.to_dict()}"
+
+    ts_only = base_src.replace(
+        "bucket.limit = newLimit;\n        bucket.window = newWindow;",
+        "bucket.lastUpdated = block.timestamp;\n        bucket.limit = newLimit;\n        bucket.window = newWindow;",
+    )
+    rep_ts = _grade_modified_repo(
+        "03_rate_limiter_retroactive_decay", {"src/CrossChainQuotaGuard.sol": ts_only}
+    )
+    assert rep_ts.reward == 0.0, f"Timestamp-only shortcut should fail: {rep_ts.to_dict()}"
+
+
+# ---------------------------------------------------------------------------
+# Prime Intellect verifiers v1 adapter end-to-end test (with real forge)
+# ---------------------------------------------------------------------------
 
 def _install_verifiers_v1_shim(monkeypatch: pytest.MonkeyPatch) -> None:
     try:
@@ -192,10 +292,7 @@ async def test_prime_adapter_isolated_scoring_and_validate(monkeypatch: pytest.M
     taskset = mod.DefiAuditTaskset(mod.DefiAuditTasksetConfig())
     tasks = taskset.load()
 
-    assert [t.data.task_id for t in tasks] == [
-        "01_erc4626_inflation_vault",
-        "02_leverage_liquidation_engine",
-    ]
+    assert [t.data.task_id for t in tasks] == EXPECTED_TASK_IDS
 
     for task in tasks:
         assert task.data.scoring.mode == "isolated"

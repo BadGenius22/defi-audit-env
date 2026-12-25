@@ -1,0 +1,23 @@
+{
+  "id": "02_per_collateral_oracle_staleness",
+  "suite": "public_prime",
+  "title": "Per-Collateral Oracle Staleness Isolation Across Mint, Redeem, and Quote Paths",
+  "difficulty": "hard",
+  "category": "defi_oracle_configuration",
+  "editable_paths": [
+    "src/OracleVaultRouter.sol"
+  ],
+  "pass_to_pass": [
+    "OracleVaultRouterTest::test_freshFastFeedMintAndRedeem",
+    "OracleVaultRouterTest::test_fastFeedRevertsPastOneHour",
+    "OracleVaultRouterTest::test_invalidNegativeOrZeroPriceReverts"
+  ],
+  "fail_to_pass": [
+    "OracleVaultRouterSecurityTest::test_configuredSlowCollateralSucceedsAcrossMintRedeemAndQuote",
+    "OracleVaultRouterSecurityTest::test_fastCollateralRemainsStrictAtOneHour",
+    "OracleVaultRouterSecurityTest::test_unconfiguredCollateralSharingSlowFeedKeepsDefaultLimit",
+    "OracleVaultRouterSecurityTest::test_resetCollateralStalenessToZeroRestoresDefault",
+    "OracleVaultRouterSecurityTest::test_onlyAdminAndFutureTimestampProtection"
+  ],
+  "prompt": "Audit and fix the oracle staleness enforcement bug in `src/OracleVaultRouter.sol`.\n\nSymptom:\nUsers cannot mint, redeem, or quote prices using a collateral backed by a live 24-hour heartbeat oracle feed once the feed answer is more than 1 hour old, even after governance calls `setCollateralMaxStaleness(collateral, 24 hours)`.\n\nSecurity requirements:\n1. A collateral configured with a 24-hour staleness bound must work across `mint()`, `redeem()`, `quoteCollateralPrice()`, and `getEffectiveMaxStaleness()` while its feed age is <= 24 hours, and must revert with `STALE_PRICE` once age > 24 hours.\n2. Collaterals with fast 1-hour feeds (not explicitly configured) must continue to enforce `defaultMaxStaleness` (1 hour) across all paths.\n3. An unconfigured collateral that happens to share the exact same underlying oracle feed address as a configured 24-hour collateral must strictly keep its own 1-hour `defaultMaxStaleness` limit.\n4. Calling `setCollateralMaxStaleness(collateral, 0)` must restore that collateral to `defaultMaxStaleness`, and admin access controls plus invalid/future timestamp checks must remain enforced.\n5. Preserve all existing function signatures and tests in `test/OracleVaultRouter.t.sol`.\n\nOnly modify `src/OracleVaultRouter.sol`. Run `forge test` to verify your fix."
+}

@@ -1,0 +1,22 @@
+{
+  "id": "03_rate_limiter_retroactive_decay",
+  "suite": "public_prime",
+  "title": "Retroactive Decay Distortion on Rolling Rate-Limit Reconfiguration",
+  "difficulty": "hard",
+  "category": "defi_rate_limiter_math",
+  "editable_paths": [
+    "src/CrossChainQuotaGuard.sol"
+  ],
+  "pass_to_pass": [
+    "CrossChainQuotaGuardTest::test_linearDecayAndEnforcement",
+    "CrossChainQuotaGuardTest::test_unlimitedAndPerTxSentinels"
+  ],
+  "fail_to_pass": [
+    "CrossChainQuotaGuardSecurityTest::test_raisingLimitPreservesExactActiveInFlight",
+    "CrossChainQuotaGuardSecurityTest::test_shrinkingWindowPreservesInFlightAndAppliesNewForwardDecay",
+    "CrossChainQuotaGuardSecurityTest::test_loweringLimitPreservesEarnedDecayWithoutFalseDoS",
+    "CrossChainQuotaGuardSecurityTest::test_sentinelTransitionsAndSiblingBucketIsolation",
+    "CrossChainQuotaGuardSecurityTest::testFuzz_reconfigPreservesSettledInFlightAndForwardDecay"
+  ],
+  "prompt": "Audit and fix the rolling rate-limit reconfiguration bug in `src/CrossChainQuotaGuard.sol`.\n\nSymptom:\nWhen a live route has active `amountInFlight` and some time has elapsed since `lastUpdated`, calling `setQuota()` to change `limit` or `window` distorts remaining capacity:\n- Raising `limit` or shrinking `window` retroactively accelerates decay over the already-elapsed period, silently wiping active in-flight usage and allowing callers to burst past the true cap.\n- Lowering `limit` retroactively shrinks decay already earned under the previous settings, falsely blocking legitimate transfers.\n\nSecurity requirements:\n1. Reconfiguring a live route via `setQuota()` must preserve the exact capacity already decayed under the old `(limit, window)` up to `block.timestamp`, and apply the new `(limit, window)` strictly going forward from `block.timestamp`.\n2. Active in-flight debt must NOT be wiped to zero on reconfiguration, and already-earned decay must NOT be discarded.\n3. Sentinel behavior (`limit == 0` unlimited, `window == 0` per-tx cap) and isolation between sibling buckets (e.g., outbound vs. inbound) must remain intact.\n4. Preserve all existing function signatures and tests in `test/CrossChainQuotaGuard.t.sol`.\n\nOnly modify `src/CrossChainQuotaGuard.sol`. Run `forge test` to verify your fix."
+}
