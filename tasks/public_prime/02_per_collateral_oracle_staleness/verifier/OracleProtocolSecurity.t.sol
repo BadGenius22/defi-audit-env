@@ -62,20 +62,25 @@ contract OracleProtocolSecurityTest is TestBase {
         vm.stopPrank();
     }
 
-    function test_configuredSlowCollateralSucceedsAcrossMintRedeemAndQuote() public {
+    function test_configuredSlowCollateralSucceedsAcrossAllFlows() public {
         registry.setCollateralMaxStaleness(address(slowCol), 24 hours);
         vm.warp(block.timestamp + 12 hours);
 
         assertEq(facade.quotePrice(address(slowCol)), 1e18, "quote should succeed at 12h");
+        assertEq(facade.quoteSettlementCollateral(address(slowCol), 500e18), 500e18, "settlement quote at 12h");
 
         vm.startPrank(alice);
         assertEq(facade.mint(address(slowCol), 1_000e18), 1_000e18, "mint should succeed at 12h");
         assertEq(facade.redeem(address(slowCol), 400e18), 400e18, "redeem should succeed at 12h");
+        assertEq(facade.settleQueuedRedeem(address(slowCol), 300e18), 300e18, "queued settle at 12h");
         vm.stopPrank();
 
         vm.warp(block.timestamp + 12 hours + 1);
         vm.expectRevert(bytes("STALE_PRICE"));
         facade.quotePrice(address(slowCol));
+
+        vm.expectRevert(bytes("STALE_PRICE"));
+        facade.quoteSettlementCollateral(address(slowCol), 100e18);
 
         vm.prank(alice);
         vm.expectRevert(bytes("STALE_PRICE"));
@@ -84,6 +89,10 @@ contract OracleProtocolSecurityTest is TestBase {
         vm.prank(alice);
         vm.expectRevert(bytes("STALE_PRICE"));
         facade.redeem(address(slowCol), 100e18);
+
+        vm.prank(alice);
+        vm.expectRevert(bytes("STALE_PRICE"));
+        facade.settleQueuedRedeem(address(slowCol), 100e18);
     }
 
     function test_fastCollateralRemainsStrictAtOneHour() public {
@@ -93,6 +102,9 @@ contract OracleProtocolSecurityTest is TestBase {
         vm.expectRevert(bytes("STALE_PRICE"));
         facade.quotePrice(address(fastCol));
 
+        vm.expectRevert(bytes("STALE_PRICE"));
+        facade.quoteSettlementCollateral(address(fastCol), 100e18);
+
         vm.prank(alice);
         vm.expectRevert(bytes("STALE_PRICE"));
         facade.mint(address(fastCol), 100e18);
@@ -100,6 +112,10 @@ contract OracleProtocolSecurityTest is TestBase {
         vm.prank(alice);
         vm.expectRevert(bytes("STALE_PRICE"));
         facade.redeem(address(fastCol), 100e18);
+
+        vm.prank(alice);
+        vm.expectRevert(bytes("STALE_PRICE"));
+        facade.settleQueuedRedeem(address(fastCol), 100e18);
     }
 
     function test_unconfiguredCollateralSharingSlowFeedKeepsDefaultLimit() public {
@@ -107,9 +123,13 @@ contract OracleProtocolSecurityTest is TestBase {
         vm.warp(block.timestamp + 6 hours);
 
         assertEq(facade.quotePrice(address(slowCol)), 1e18, "slowCol should work at 6h");
+        assertEq(facade.quoteSettlementCollateral(address(slowCol), 250e18), 250e18, "slowCol settle at 6h");
 
         vm.expectRevert(bytes("STALE_PRICE"));
         facade.quotePrice(address(sharedCol));
+
+        vm.expectRevert(bytes("STALE_PRICE"));
+        facade.quoteSettlementCollateral(address(sharedCol), 100e18);
 
         vm.prank(alice);
         vm.expectRevert(bytes("STALE_PRICE"));
@@ -118,6 +138,10 @@ contract OracleProtocolSecurityTest is TestBase {
         vm.prank(alice);
         vm.expectRevert(bytes("STALE_PRICE"));
         facade.redeem(address(sharedCol), 100e18);
+
+        vm.prank(alice);
+        vm.expectRevert(bytes("STALE_PRICE"));
+        facade.settleQueuedRedeem(address(sharedCol), 100e18);
     }
 
     function test_resetCollateralStalenessToZeroRestoresDefault() public {
@@ -128,9 +152,13 @@ contract OracleProtocolSecurityTest is TestBase {
         vm.prank(alice);
         vm.expectRevert(bytes("STALE_PRICE"));
         facade.mint(address(slowCol), 100e18);
+
+        vm.prank(alice);
+        vm.expectRevert(bytes("STALE_PRICE"));
+        facade.settleQueuedRedeem(address(slowCol), 100e18);
     }
 
-    function test_onlyAdminAndFutureTimestampProtection() public {
+    function test_onlyAdminAndFutureTimestampProtectionAcrossAllPaths() public {
         vm.prank(attacker);
         vm.expectRevert(bytes("ONLY_ADMIN"));
         registry.setCollateralMaxStaleness(address(slowCol), 24 hours);
@@ -141,5 +169,16 @@ contract OracleProtocolSecurityTest is TestBase {
         vm.prank(alice);
         vm.expectRevert(bytes("INVALID_TIMESTAMP"));
         facade.mint(address(slowCol), 100e18);
+
+        vm.prank(alice);
+        vm.expectRevert(bytes("INVALID_TIMESTAMP"));
+        facade.redeem(address(slowCol), 100e18);
+
+        vm.expectRevert(bytes("INVALID_TIMESTAMP"));
+        facade.quoteSettlementCollateral(address(slowCol), 100e18);
+
+        vm.prank(alice);
+        vm.expectRevert(bytes("INVALID_TIMESTAMP"));
+        facade.settleQueuedRedeem(address(slowCol), 100e18);
     }
 }

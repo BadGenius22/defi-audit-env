@@ -9,6 +9,7 @@ contract PriceFeedRegistry {
 
     mapping(address => bool) public supportedCollateral;
     mapping(address => address) public collateralFeed;
+    mapping(address => uint256) public feedMaxStaleness;
 
     event CollateralRegistered(address indexed collateral, address indexed feed);
     event DefaultMaxStalenessUpdated(uint256 newMaxStaleness);
@@ -40,11 +41,14 @@ contract PriceFeedRegistry {
 
     function setCollateralMaxStaleness(address collateral, uint256 newMaxStaleness) external onlyAdmin {
         require(supportedCollateral[collateral], "UNSUPPORTED_COLLATERAL");
+        address feed = collateralFeed[collateral];
+        feedMaxStaleness[feed] = newMaxStaleness;
         emit CollateralMaxStalenessUpdated(collateral, newMaxStaleness);
     }
 
     function maxStalenessFor(address collateral) external view returns (uint256) {
         require(supportedCollateral[collateral], "UNSUPPORTED_COLLATERAL");
-        return defaultMaxStaleness;
+        uint256 custom = feedMaxStaleness[collateralFeed[collateral]];
+        return custom == 0 ? defaultMaxStaleness : custom;
     }
 }

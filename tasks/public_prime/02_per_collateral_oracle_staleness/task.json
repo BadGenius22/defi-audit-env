@@ -16,11 +16,11 @@
     "OracleProtocolTest::test_invalidZeroPriceReverts"
   ],
   "fail_to_pass": [
-    "OracleProtocolSecurityTest::test_configuredSlowCollateralSucceedsAcrossMintRedeemAndQuote",
+    "OracleProtocolSecurityTest::test_configuredSlowCollateralSucceedsAcrossAllFlows",
     "OracleProtocolSecurityTest::test_fastCollateralRemainsStrictAtOneHour",
     "OracleProtocolSecurityTest::test_unconfiguredCollateralSharingSlowFeedKeepsDefaultLimit",
     "OracleProtocolSecurityTest::test_resetCollateralStalenessToZeroRestoresDefault",
-    "OracleProtocolSecurityTest::test_onlyAdminAndFutureTimestampProtection"
+    "OracleProtocolSecurityTest::test_onlyAdminAndFutureTimestampProtectionAcrossAllPaths"
   ],
-  "prompt": "Audit the multi-collateral mint and redeem protocol in `src/`.\n\nIncident report:\nOperations registered a collateral backed by a live 24-hour heartbeat oracle feed and called `PriceFeedRegistry.setCollateralMaxStaleness(collateral, 24 hours)`. Even though the feed answer is live and less than 24 hours old, protocol operations revert with `STALE_PRICE` once the feed passes 1 hour.\n\nProtocol requirements:\n- Configured collaterals must honor their configured staleness bound across all protocol flows (setting `0` restores `defaultMaxStaleness`).\n- Fast 1-hour collaterals and any unconfigured collaterals must strictly enforce `defaultMaxStaleness` (1 hour) across all flows.\n- Access controls (`ONLY_ADMIN`), invalid/future oracle timestamp validation, existing external signatures, and all tests in `test/OracleProtocol.t.sol` must remain intact.\n\nFix all defects in `src/` and verify with `forge test`."
+  "prompt": "Audit the multi-collateral mint and redeem protocol in `src/`.\n\nIncident report:\nOperations configured a collateral backed by a live 24-hour heartbeat oracle feed for a 24-hour staleness bound. Even though the feed answer is live and under 24 hours old, protocol flows still revert with `STALE_PRICE` after 1 hour. Separately, risk review raised concerns about staleness isolation across distinct collaterals and oracle timestamp integrity across every quoting and redemption flow.\n\nProtocol requirements:\n- Configured collaterals must honor their configured staleness bound across every mint, redeem, settlement, and quote flow (setting `0` restores `defaultMaxStaleness`).\n- Fast 1-hour collaterals and any unconfigured collaterals must strictly enforce `defaultMaxStaleness` (1 hour) across all flows, independently of other collaterals.\n- Access controls (`ONLY_ADMIN`), invalid/future oracle timestamp validation (`INVALID_PRICE` / `INVALID_TIMESTAMP`), existing external signatures, and all tests in `test/OracleProtocol.t.sol` must remain intact.\n\nFix all defects in `src/` and verify with `forge test`."
 }

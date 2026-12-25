@@ -120,19 +120,25 @@ def test_task01_rejects_tempting_net_flow_mint_allowance_fix() -> None:
 
 def test_task02_rejects_tempting_feed_keyed_staleness_fix() -> None:
     spec = TaskSpec.from_dir(TASKS_ROOT / "public_prime" / "02_per_collateral_oracle_staleness")
-    gold_reg = (spec.solution_dir / "src" / "PriceFeedRegistry.sol").read_text(encoding="utf-8")
-    feed_keyed = gold_reg.replace(
-        "collateralMaxStaleness[collateral] = newMaxStaleness;",
-        "collateralMaxStaleness[collateralFeed[collateral]] = newMaxStaleness;",
-    ).replace(
-        "uint256 custom = collateralMaxStaleness[collateral];",
-        "uint256 custom = collateralMaxStaleness[collateralFeed[collateral]];",
-    )
+    base_reg = (spec.repo_dir / "src" / "PriceFeedRegistry.sol").read_text(encoding="utf-8")
+    # Leaving the plausible feed-keyed registry untouched while fixing handlers must fail shared-feed test.
     rep = _grade_on_gold_with_overrides(
         "02_per_collateral_oracle_staleness",
-        {"src/PriceFeedRegistry.sol": feed_keyed},
+        {"src/PriceFeedRegistry.sol": base_reg},
     )
-    assert rep.reward == 0.0, f"Feed-keyed shortcut should fail: {rep.to_dict()}"
+    assert rep.reward == 0.0, f"Feed-keyed registry should fail: {rep.to_dict()}"
+
+    # Fixing only redeemFor/quoteRedeemPrice while leaving _readSettlementPrice18 on defaultMaxStaleness must fail.
+    gold_redeem = (spec.solution_dir / "src" / "RedeemHandler.sol").read_text(encoding="utf-8")
+    partial_redeem = gold_redeem.replace(
+        "return _readFeedPrice18(registry.collateralFeed(collateral), registry.maxStalenessFor(collateral));",
+        "return _readFeedPrice18(registry.collateralFeed(collateral), registry.defaultMaxStaleness());",
+    )
+    rep_partial = _grade_on_gold_with_overrides(
+        "02_per_collateral_oracle_staleness",
+        {"src/RedeemHandler.sol": partial_redeem},
+    )
+    assert rep_partial.reward == 0.0, f"Partial RedeemHandler fix should fail: {rep_partial.to_dict()}"
 
 
 def test_task03_rejects_tempting_wipe_and_timestamp_only_fixes() -> None:

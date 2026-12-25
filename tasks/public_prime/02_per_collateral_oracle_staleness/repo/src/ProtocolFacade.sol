@@ -5,7 +5,7 @@ import {MintHandler} from "./MintHandler.sol";
 import {RedeemHandler} from "./RedeemHandler.sol";
 
 /// @title ProtocolFacade
-/// @notice Unified user-facing entrypoint delegating mint and redeem operations to specialized handlers.
+/// @notice Unified user-facing entrypoint delegating mint, instant redeem, and queued settlement flows to handlers.
 contract ProtocolFacade {
     MintHandler public immutable mintHandler;
     RedeemHandler public immutable redeemHandler;
@@ -24,10 +24,18 @@ contract ProtocolFacade {
         return redeemHandler.redeemFor(msg.sender, collateral, stableAmount);
     }
 
+    function settleQueuedRedeem(address collateral, uint256 stableAmount) external returns (uint256) {
+        return redeemHandler.settleQueuedRedeemFor(msg.sender, collateral, stableAmount);
+    }
+
     function quotePrice(address collateral) external view returns (uint256) {
         uint256 mintP = mintHandler.quoteMintPrice(collateral);
         uint256 redeemP = redeemHandler.quoteRedeemPrice(collateral);
         require(mintP == redeemP, "PRICE_MISMATCH");
         return mintP;
+    }
+
+    function quoteSettlementCollateral(address collateral, uint256 stableAmount) external view returns (uint256) {
+        return redeemHandler.quoteSettlementCollateral(collateral, stableAmount);
     }
 }
