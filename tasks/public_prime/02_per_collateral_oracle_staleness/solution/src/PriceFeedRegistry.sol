@@ -6,10 +6,12 @@ contract PriceFeedRegistry {
     uint256 public defaultMaxStaleness;
 
     mapping(address => bool) public supportedCollateral;
+    mapping(address => bool) public mintEnabled;
     mapping(address => address) public collateralFeed;
     mapping(address => uint256) public collateralMaxStaleness;
 
     event CollateralRegistered(address indexed collateral, address indexed feed);
+    event CollateralDeprecated(address indexed collateral);
     event DefaultMaxStalenessUpdated(uint256 newMaxStaleness);
     event CollateralMaxStalenessUpdated(address indexed collateral, uint256 newMaxStaleness);
 
@@ -27,8 +29,15 @@ contract PriceFeedRegistry {
     function registerCollateral(address collateral, address feed) external onlyAdmin {
         require(collateral != address(0) && feed != address(0), "ZERO_ADDR");
         supportedCollateral[collateral] = true;
+        mintEnabled[collateral] = true;
         collateralFeed[collateral] = feed;
         emit CollateralRegistered(collateral, feed);
+    }
+
+    function deprecateCollateral(address collateral) external onlyAdmin {
+        require(supportedCollateral[collateral], "UNSUPPORTED_COLLATERAL");
+        mintEnabled[collateral] = false;
+        emit CollateralDeprecated(collateral);
     }
 
     function setDefaultMaxStaleness(uint256 newMaxStaleness) external onlyAdmin {

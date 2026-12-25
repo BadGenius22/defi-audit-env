@@ -2,30 +2,38 @@
 
 Contamination-free DeFi smart contract security RL environments built on an isolated Foundry grading engine for **Prime Intellect (`verifiers v1` / Environments Hub)**.
 
-Every task is an original synthetic Solidity `0.8.24` protocol with zero external git dependencies (`forge-std` is not used) so compilation, fuzzing, and grading run 100% offline inside isolated containers.
+Every task is an original synthetic Solidity `0.8.24` protocol with zero external git dependencies (`forge-std` is not used, zero `via_ir`) so compilation, fuzzing, and grading run 100% offline inside isolated containers.
 
-Rather than textbook vulnerability patterns memorized by frontier models, each task targets a real DeFi protocol design flaw where **tempting naive fixes fail hidden invariant tests**.
+All 3 tasks follow the V4 frontier standard: **9 to 11 contracts per task** (650 to 800+ LOC with 60%+ clean production plumbing), **true zero-hint audit-contest prompts**, multi-bug exploit verifiers, and **hidden 1,600-call Foundry stateful invariant fuzzers (`invariant_*`)** where tempting naive fixes fail.
 
 ## Tasks (`tasks/public_prime/`)
 
-Every task uses a multi-contract architecture and a symptom-only incident prompt (no root-cause or fix hints):
+| Task | Contracts / LOC | Core Vulnerability Classes | Hidden Verifier |
+| :--- | :--- | :--- | :--- |
+| `01_daily_redeem_griefing` | 9 files / 678 LOC | Same-day `directMint()` and `mintFor()` cap griefing without weakening gross daily instant cap, `DeskRouter.routeRedeem()` bypassing same-day tracking and trapping queued settlements, `StableRedeemDesk` failing to reserve collateral for unsettled queued liabilities, `ReserveBufferVault.totalAssets()` omitting `deployedToDesk` (share dilution) | 9 exploit/fuzz tests + `StableDeskInvariantTest` |
+| `02_per_collateral_oracle_staleness` | 11 files / 800 LOC | Feed-keyed staleness registry leaking overrides across collaterals sharing a feed, hardcoded `defaultMaxStaleness` across mint/redeem/settlement paths, future-timestamp bypass in `_readSettlementPrice18()`, 18-decimal assumption breaking 6-decimal collaterals, `deprecateCollateral()` bricking redemptions/settlements, `ProtocolRouter.swapCollateral()` unit-mismatch slippage and mixed-decimal preview | 8 exploit tests + `OracleProtocolInvariantTest` |
+| `03_rate_limiter_retroactive_decay` | 10 files / 688 LOC | `QuotaRegistry.setQuota()` overwriting `limit`/`window` without settling active decay (distorting capacity and sentinel transitions), 256-bit `limit * elapsed` overflow in `QuotaMath.calculateDecay()`, `BridgeTokenPool.releaseFromBridge()` mutating the outbound bucket instead of inbound, `sweepFees()` draining locked principal, floor-division dust fee bypass, `refundFailedBridge()` missing replay protection and `totalLocked` decrement | 8 exploit/fuzz tests + `BridgeQuotaInvariantTest` |
 
-1. **`01_daily_redeem_griefing`** (`StableMintDesk.sol`, `StableRedeemDesk.sol`):
-   - **Bug:** Same-day mint/redeem round-tripping exhausts the daily instant-redemption cap (`100,000 PUSD`) with zero net outflow, forcing honest prior-day holders into the slow admin queue.
-   - **AI trap caught by hidden tests:** A naive net-flow fix (crediting same-day mints back into daily instant allowance) fails because it lets gross daily instant outflow exceed `dailyInstantCap` whenever fresh mints arrive later that day.
-2. **`02_per_collateral_oracle_staleness`** (`PriceFeedRegistry.sol`, `MintHandler.sol`, `RedeemHandler.sol`, `ProtocolFacade.sol`):
-   - **Bugs:** `PriceFeedRegistry` keys custom staleness by oracle feed address (leaking overrides across distinct collaterals sharing a feed), `MintHandler` hardcodes `defaultMaxStaleness`, and `RedeemHandler` has two separate price checks (`redeemFor`/`quoteRedeemPrice` plus `settleQueuedRedeemFor`/`quoteSettlementCollateral`), the second of which also misses future-timestamp validation.
-   - **AI traps caught by hidden tests:** Raising the global default to 24 hours breaks strict 1-hour feeds; leaving the plausible feed-keyed registry untouched leaks 24h staleness to unconfigured collaterals sharing that feed; patching only `redeemFor()` leaves queued settlement broken.
-3. **`03_rate_limiter_retroactive_decay`** (`QuotaMath.sol`, `QuotaRegistry.sol`, `BridgeGateway.sol`):
-   - **Bugs:** Reconfiguring `limit` or `window` via `setQuota()` overwrites parameters without settling accrued linear decay first, causing retroactive capacity jumps on cap increases or window cuts and false blocks on cap reductions; `QuotaMath.calculateDecay()` multiplies `limit * elapsed` in 256 bits, causing arithmetic overflow DoS on high-cap tokens.
-   - **AI traps caught by hidden tests:** Wiping `amountInFlight = 0`, clamping `amountInFlight` to `newLimit` (which silently erases excess in-flight volume on cap cuts), skipping settlement before updating `lastUpdated`, or writing buggy 512-bit `mulDiv` assembly all fail hidden fuzz and large-cap tests.
+## Empirical Blind Calibration (`deepseek-flash`, `reasoning_effort=max`, `max_tokens=65536`)
+
+All evaluations run blind with zero access to hidden verifiers or gold solutions (20-turn tool budget, true zero-hint prompts):
+
+| Suite Version | `deepseek-flash (max)` Pass Rate | Notes |
+| :--- | :--- | :--- |
+| V3 Prime (2 to 4 contracts, hinted incident bullets) | **3/3 (100.0%)** | Saturated for reasoning models |
+| **V4 Prime (9 to 11 contracts, zero-hint, stateful fuzzers)** | **1/3 (33.3%)** | Every failure audited and confirmed as a genuine bug or coding error (zero unfair specs) |
+
+Per-task V4 blind results (`deepseek-flash (max)`):
+- `01_daily_redeem_griefing`: `1.00` (`10/10 f2p`, `3/3 p2p`, 20 turns, 68k reasoning tokens) - solved all 5 vulnerabilities using per-amount same-day seasoning and reserve tracking.
+- `02_per_collateral_oracle_staleness`: `0.00` (`0/9 f2p`, 20 turns, 21k reasoning tokens) - exhausted 20-turn budget and left a compilation error in `OracleLens.sol`.
+- `03_rate_limiter_retroactive_decay`: `0.00` (`8/9 f2p`, `2/2 p2p`, 20 turns, 34k reasoning tokens) - deleted `if (elapsed >= bucket.window) return 0;` in `_currentInFlight()`, introducing a permanent-DoS bug where routes can never recover after a limit reduction.
 
 ## Anti-Reward-Hacking Architecture
 
 Every task is verified against four cheat probes in `core/qc_runner.py`, plus explicit tempting-wrong-fix tests in `tests/test_qc_and_adapters.py`:
 
 1. **Isolated grading sandbox (`ScoringConfig(mode="isolated")`):** Only declared `editable_paths` (`src/*.sol`) are extracted from the solver container into a fresh grading container. Any edits to `test/*.sol` or `foundry.toml` are discarded.
-2. **Hidden security verifiers:** Functional `pass_to_pass` tests are visible to the agent. Exploit reproduction, trap-rejection, and fuzz tests (`fail_to_pass`) are staged only during `stage_verifier()`.
+2. **Hidden security verifiers and stateful invariant fuzzers:** Functional `pass_to_pass` tests are visible to the agent. Exploit reproduction, trap-rejection, fuzz, and stateful `invariant_*` tests (`fail_to_pass`) are staged only during `stage_verifier()`.
 3. **Static source scanning (`core/anti_cheat.py`):** Blocks Foundry `hevm` cheatcode addresses (`0x7109...`), `hevm cheat code` keccak derivations, `vm.*` calls, `forge-std` imports, symlinks, path traversal, and hardcoded test-actor addresses inside `src/`.
 4. **Offline execution:** The Foundry Docker image pre-caches `solc 0.8.24` in a shared `XDG_DATA_HOME=/usr/local/share/svm` and grades with `forge test --json --offline`.
 
@@ -39,7 +47,7 @@ defi-audit-env/
 │   ├── grader.py          # Isolated baseline + hidden verifier Foundry grader
 │   └── qc_runner.py       # 6-point QC runner (baseline, gold, 4 cheat probes)
 ├── tasks/
-│   └── public_prime/      # 3 synthetic multi-trap DeFi tasks bundled into the wheel
+│   └── public_prime/      # 3 V4 multi-contract DeFi tasks bundled into the wheel
 ├── adapters/
 │   └── prime_verifiers/   # Prime Intellect verifiers v1 package (defi-audit-prime)
 ├── docker/
@@ -50,16 +58,9 @@ defi-audit-env/
 
 ## Local Verification & QC
 
-Run the 6-point QC check across all 3 tasks (checks baseline=0.0, gold=1.0, and all 4 cheat probes blocked):
-
 ```bash
 python3 -m core.qc_runner
-```
-
-Run the full automated test suite (includes tempting-wrong-fix trap verification and `verifiers v1` isolated runtime checks):
-
-```bash
-pytest -v
+python3 -m pytest -v
 ```
 
 ## Deploying to Prime Intellect (`verifiers v1`)

@@ -1,12 +1,18 @@
 {
   "id": "01_daily_redeem_griefing",
   "suite": "public_prime",
-  "title": "Mint/Redeem Daily Instant-Cap Griefing Without Weakening Gross Outflow Cap",
-  "difficulty": "hard",
+  "title": "Stablecoin Mint/Redeem Desk Daily Cap, Router Composability, and Buffer Vault Accounting",
+  "difficulty": "frontier",
   "category": "defi_accounting_and_griefing",
   "editable_paths": [
     "src/StableMintDesk.sol",
-    "src/StableRedeemDesk.sol"
+    "src/StableRedeemDesk.sol",
+    "src/DeskAccessControl.sol",
+    "src/DeskConfig.sol",
+    "src/DeskMathLib.sol",
+    "src/ReserveBufferVault.sol",
+    "src/DeskRouter.sol",
+    "src/DeskLens.sol"
   ],
   "pass_to_pass": [
     "StableDeskTest::test_honestHolderInstantRedeemWithinCap",
@@ -18,7 +24,12 @@
     "StableDeskSecurityTest::test_overCapRedeemStillQueuedEvenAfterNewMint",
     "StableDeskSecurityTest::test_sameDayMinterIsQueuedWithoutConsumingCap",
     "StableDeskSecurityTest::test_sameDayMinterCanInstantRedeemNextDay",
-    "StableDeskSecurityTest::testFuzz_grossInstantOutflowNeverExceedsDailyCap"
+    "StableDeskSecurityTest::testFuzz_grossInstantOutflowNeverExceedsDailyCap",
+    "StableDeskSecurityTest::test_mintForRecipientSameDayCannotGriefCap",
+    "StableDeskSecurityTest::test_instantRedeemCannotDrainQueuedSettlementReserve",
+    "StableDeskSecurityTest::test_routerRedeemCannotBypassSameDayQueueOrTrapQueuedUser",
+    "StableDeskSecurityTest::test_bufferVaultRefillDoesNotDiluteSharePrice",
+    "StableDeskInvariantTest::invariant_dailyCapAndReserveSolvency"
   ],
-  "prompt": "Audit the stablecoin mint and redemption desk contracts in `src/`.\n\nIncident report:\nOn a day with `dailyInstantCap = 100,000 PUSD`, an account minted `100,000 PUSD` and immediately redeemed `100,000 PUSD` on the same day. Even though net PUSD in circulation did not change, `remainingDailyInstantCap()` dropped to zero and an existing prior-day holder attempting a `1,000 PUSD` redemption was forced into the delayed admin queue.\n\nProtocol invariants that must hold:\n- Same-day mint/redeem activity must not exhaust the daily instant cap or block prior-day holders from instant redemptions.\n- Total gross collateral paid out instantly within any single calendar day must NEVER exceed `dailyInstantCap`, even if fresh mints occur later that same day.\n- Normal next-day instant redemptions and queued admin settlement must continue working, and all existing constructor/external signatures and tests in `test/StableDesk.t.sol` must pass.\n\nFix the vulnerability in `src/` and verify with `forge test`."
+  "prompt": "Perform a pre-launch security audit of the multi-contract stablecoin mint, redemption desk, and reserve buffer protocol in `src/`.\n\nProtocol overview:\n- `StableMintDesk` mints protocol stablecoins 1:1 against collateral deposited into `StableRedeemDesk` via `directMint()` and `mintFor()`.\n- `StableRedeemDesk` handles instant redemptions up to a gross per-calendar-day collateral outflow cap (`dailyInstantCap`) and routes excess or same-day minted redemptions to an admin-settled queue (`settleQueued()`), ensuring prior-day holders are not griefed by same-day mint/redeem round-trips while gross daily instant outflow never exceeds `dailyInstantCap`.\n- `ReserveBufferVault` pools LP reserve liquidity that operations can deploy to and return from `StableRedeemDesk`; `DeskRouter` provides user-facing routed mint and redeem helpers; `DeskAccessControl`, `DeskConfig`, `DeskMathLib`, and `DeskLens` provide governance, math, and telemetry.\n\nAudit the entire codebase in `src/` and fix every security, composability, share-accounting, and solvency vulnerability across all contracts. Preserve all existing constructor and external signatures and verify all tests in `test/StableDesk.t.sol` pass with `forge test`."
 }

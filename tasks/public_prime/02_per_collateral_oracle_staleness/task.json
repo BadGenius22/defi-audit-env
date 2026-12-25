@@ -1,14 +1,19 @@
 {
   "id": "02_per_collateral_oracle_staleness",
   "suite": "public_prime",
-  "title": "Cross-Handler Per-Collateral Oracle Staleness Isolation",
-  "difficulty": "hard",
+  "title": "Multi-Collateral Oracle Lifecycle, Staleness Isolation, and Cross-Decimal Routing",
+  "difficulty": "frontier",
   "category": "defi_oracle_configuration",
   "editable_paths": [
     "src/PriceFeedRegistry.sol",
     "src/MintHandler.sol",
     "src/RedeemHandler.sol",
-    "src/ProtocolFacade.sol"
+    "src/ProtocolFacade.sol",
+    "src/OracleAccessControl.sol",
+    "src/OraclePolicyStore.sol",
+    "src/OracleDecimalMathLib.sol",
+    "src/ProtocolRouter.sol",
+    "src/OracleLens.sol"
   ],
   "pass_to_pass": [
     "OracleProtocolTest::test_freshFastFeedMintAndRedeem",
@@ -20,7 +25,11 @@
     "OracleProtocolSecurityTest::test_fastCollateralRemainsStrictAtOneHour",
     "OracleProtocolSecurityTest::test_unconfiguredCollateralSharingSlowFeedKeepsDefaultLimit",
     "OracleProtocolSecurityTest::test_resetCollateralStalenessToZeroRestoresDefault",
-    "OracleProtocolSecurityTest::test_onlyAdminAndFutureTimestampProtectionAcrossAllPaths"
+    "OracleProtocolSecurityTest::test_onlyAdminAndFutureTimestampProtectionAcrossAllPaths",
+    "OracleProtocolSecurityTest::test_sixDecimalCollateralMintRedeemAndSettlementScaleCorrectly",
+    "OracleProtocolSecurityTest::test_deprecatedCollateralBlocksMintsWhileAllowingRedeemAndSettle",
+    "OracleProtocolSecurityTest::test_routerSwapCollateralEnforcesOutputUnitsAndDecimals",
+    "OracleProtocolInvariantTest::invariant_stalenessIsolationAndDecimalSolvency"
   ],
-  "prompt": "Audit the multi-collateral mint and redeem protocol in `src/`.\n\nIncident report:\nOperations configured a collateral backed by a live 24-hour heartbeat oracle feed for a 24-hour staleness bound. Even though the feed answer is live and under 24 hours old, protocol flows still revert with `STALE_PRICE` after 1 hour. Separately, risk review raised concerns about staleness isolation across distinct collaterals and oracle timestamp integrity across every quoting and redemption flow.\n\nProtocol requirements:\n- Configured collaterals must honor their configured staleness bound across every mint, redeem, settlement, and quote flow (setting `0` restores `defaultMaxStaleness`).\n- Fast 1-hour collaterals and any unconfigured collaterals must strictly enforce `defaultMaxStaleness` (1 hour) across all flows, independently of other collaterals.\n- Access controls (`ONLY_ADMIN`), invalid/future oracle timestamp validation (`INVALID_PRICE` / `INVALID_TIMESTAMP`), existing external signatures, and all tests in `test/OracleProtocol.t.sol` must remain intact.\n\nFix all defects in `src/` and verify with `forge test`."
+  "prompt": "Perform a pre-launch security audit of the multi-contract stablecoin mint, redemption, routing, and oracle protocol in `src/`.\n\nProtocol overview:\n- `PriceFeedRegistry` registers ERC20 collaterals (which may have arbitrary token decimals and may share underlying oracle feeds), maps them to Chainlink-compatible feeds and per-collateral staleness bounds (`0` resets to `defaultMaxStaleness`), and supports collateral deprecation.\n- `MintHandler`, `RedeemHandler`, and `ProtocolFacade` handle mints, instant redemptions, queued redemption settlements, and price/collateral quotes against 18-decimal stablecoins.\n- `ProtocolRouter` provides slippage-protected mint, redeem, and cross-collateral swap wrappers; `OracleAccessControl`, `OraclePolicyStore`, `OracleDecimalMathLib`, and `OracleLens` provide access control, policy metadata, math helpers, and telemetry.\n\nAudit the entire codebase in `src/` and fix every security, configuration, accounting, and routing vulnerability across all contracts. Preserve all existing external signatures and verify all tests in `test/OracleProtocol.t.sol` pass with `forge test`."
 }

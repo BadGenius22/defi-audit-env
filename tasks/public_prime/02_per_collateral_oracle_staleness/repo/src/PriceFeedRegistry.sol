@@ -33,6 +33,11 @@ contract PriceFeedRegistry {
         emit CollateralRegistered(collateral, feed);
     }
 
+    function deprecateCollateral(address collateral) external onlyAdmin {
+        require(supportedCollateral[collateral], "UNSUPPORTED_COLLATERAL");
+        supportedCollateral[collateral] = false;
+    }
+
     function setDefaultMaxStaleness(uint256 newMaxStaleness) external onlyAdmin {
         require(newMaxStaleness > 0, "ZERO_STALENESS");
         defaultMaxStaleness = newMaxStaleness;

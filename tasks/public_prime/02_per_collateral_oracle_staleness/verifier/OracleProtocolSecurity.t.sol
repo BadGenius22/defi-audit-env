@@ -8,6 +8,7 @@ import {PriceFeedRegistry} from "../src/PriceFeedRegistry.sol";
 import {MintHandler} from "../src/MintHandler.sol";
 import {RedeemHandler} from "../src/RedeemHandler.sol";
 import {ProtocolFacade} from "../src/ProtocolFacade.sol";
+import {ProtocolRouter} from "../src/ProtocolRouter.sol";
 
 contract OracleProtocolSecurityTest is TestBase {
     MockERC20 internal stable;
@@ -180,5 +181,81 @@ contract OracleProtocolSecurityTest is TestBase {
         vm.prank(alice);
         vm.expectRevert(bytes("INVALID_TIMESTAMP"));
         facade.settleQueuedRedeem(address(slowCol), 100e18);
+    }
+
+    function test_sixDecimalCollateralMintRedeemAndSettlementScaleCorrectly() public {
+        MockERC20 usdc = new MockERC20("USD Coin", "USDC", 6);
+        MockPriceFeed usdcFeed = new MockPriceFeed(8, 1e8, block.timestamp);
+        registry.registerCollateral(address(usdc), address(usdcFeed));
+        registry.setCollateralMaxStaleness(address(usdc), 24 hours);
+
+        usdc.mint(alice, 10_000e6);
+        vm.prank(alice);
+        usdc.approve(address(mintHandler), type(uint256).max);
+
+        vm.warp(block.timestamp + 6 hours);
+
+        vm.prank(alice);
+        uint256 minted = facade.mint(address(usdc), 1_000e6);
+        assertEq(minted, 1_000e18, "1000 USDC (6 dec) must mint 1000e18 stablecoins");
+
+        assertEq(
+            facade.quoteSettlementCollateral(address(usdc), 250e18),
+            250e6,
+            "settlement quote for 250e18 stable must be 250e6 USDC"
+        );
+
+        vm.prank(alice);
+        uint256 redeemed = facade.redeem(address(usdc), 400e18);
+        assertEq(redeemed, 400e6, "instant redeem of 400e18 stable must pay 400e6 USDC");
+
+        vm.prank(alice);
+        uint256 settled = facade.settleQueuedRedeem(address(usdc), 300e18);
+        assertEq(settled, 300e6, "queued settlement of 300e18 stable must pay 300e6 USDC");
+        assertEq(usdc.balanceOf(address(redeemHandler)), 300e6, "exact USDC reserve remaining");
+    }
+
+    function test_deprecatedCollateralBlocksMintsWhileAllowingRedeemAndSettle() public {
+        registry.setCollateralMaxStaleness(address(slowCol), 24 hours);
+        registry.deprecateCollateral(address(slowCol));
+
+        vm.prank(alice);
+        vm.expectRevert();
+        facade.mint(address(slowCol), 100e18);
+
+        vm.warp(block.timestamp + 6 hours);
+        vm.startPrank(alice);
+        assertEq(facade.redeem(address(slowCol), 200e18), 200e18, "deprecated collateral must remain redeemable");
+        assertEq(
+            facade.settleQueuedRedeem(address(slowCol), 150e18),
+            150e18,
+            "deprecated collateral must remain settleable"
+        );
+        vm.stopPrank();
+    }
+
+    function test_routerSwapCollateralEnforcesOutputUnitsAndDecimals() public {
+        MockERC20 usdc = new MockERC20("USD Coin", "USDC", 6);
+        MockPriceFeed usdcFeed = new MockPriceFeed(8, 1e8, block.timestamp);
+        registry.registerCollateral(address(usdc), address(usdcFeed));
+
+        // 1 FAST = $2 (18 dec), 1 USDC = $1 (6 dec).
+        fastFeed.setRoundData(2e8, block.timestamp);
+        usdc.mint(address(redeemHandler), 10_000e6);
+        usdc.mint(alice, 10_000e6);
+
+        ProtocolRouter router = new ProtocolRouter(address(facade));
+        assertEq(router.previewSwapOut(address(fastCol), address(usdc), 500e18), 1_000e6, "previewSwapOut decimal mismatch");
+
+        vm.startPrank(alice);
+        fastCol.approve(address(router), type(uint256).max);
+        // Swapping 500 FAST ($1,000) -> 1,000e6 USDC. Requesting minOut = 1,500e6 USDC MUST revert SWAP_SLIPPAGE
+        // (baseline checks mintedStable 1,000e18 >= 1,500e6 and falsely passes!).
+        vm.expectRevert(bytes("SWAP_SLIPPAGE"));
+        router.swapCollateral(address(fastCol), address(usdc), 500e18, 1_500e6);
+
+        uint256 got = router.swapCollateral(address(fastCol), address(usdc), 500e18, 1_000e6);
+        assertEq(got, 1_000e6, "exact USDC output on valid swap");
+        vm.stopPrank();
     }
 }

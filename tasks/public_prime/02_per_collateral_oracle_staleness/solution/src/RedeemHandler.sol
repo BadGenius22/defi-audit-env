@@ -25,7 +25,8 @@ contract RedeemHandler {
         require(stableAmount > 0, "ZERO_AMOUNT");
 
         uint256 price18 = _readFeedPrice18(registry.collateralFeed(collateral), registry.maxStalenessFor(collateral));
-        collateralOut = (stableAmount * 1e18) / price18;
+        uint8 colDec = MockERC20(collateral).decimals();
+        collateralOut = (stableAmount * (10 ** colDec)) / price18;
         require(collateralOut > 0, "ZERO_OUT");
 
         require(stable.transferFrom(user, address(this), stableAmount), "STABLE_TRANSFER_FAILED");
@@ -48,7 +49,8 @@ contract RedeemHandler {
         require(stableAmount > 0, "ZERO_AMOUNT");
 
         uint256 price18 = _readSettlementPrice18(collateral);
-        collateralOut = (stableAmount * 1e18) / price18;
+        uint8 colDec = MockERC20(collateral).decimals();
+        collateralOut = (stableAmount * (10 ** colDec)) / price18;
         require(collateralOut > 0, "ZERO_OUT");
 
         require(stable.transferFrom(user, address(this), stableAmount), "STABLE_TRANSFER_FAILED");
@@ -61,7 +63,8 @@ contract RedeemHandler {
         require(registry.supportedCollateral(collateral), "UNSUPPORTED_COLLATERAL");
         require(stableAmount > 0, "ZERO_AMOUNT");
         uint256 price18 = _readSettlementPrice18(collateral);
-        return (stableAmount * 1e18) / price18;
+        uint8 colDec = MockERC20(collateral).decimals();
+        return (stableAmount * (10 ** colDec)) / price18;
     }
 
     function _readFeedPrice18(address feedAddr, uint256 maxAge) internal view returns (uint256) {

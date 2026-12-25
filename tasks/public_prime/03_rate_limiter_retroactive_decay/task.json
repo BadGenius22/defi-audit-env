@@ -1,13 +1,19 @@
 {
   "id": "03_rate_limiter_retroactive_decay",
   "suite": "public_prime",
-  "title": "Rolling Bridge Rate-Limit Reconfiguration Distortion and Large-Cap Decay Overflow",
-  "difficulty": "hard",
+  "title": "Cross-Chain Bridge Rate Limiter, Directional Token Pool, and Settlement Custody",
+  "difficulty": "frontier",
   "category": "defi_rate_limiter_math",
   "editable_paths": [
     "src/QuotaMath.sol",
     "src/QuotaRegistry.sol",
-    "src/BridgeGateway.sol"
+    "src/BridgeGateway.sol",
+    "src/BridgeTokenPool.sol",
+    "src/BridgeAccessControl.sol",
+    "src/BridgeRouteConfig.sol",
+    "src/BridgeFeeMathLib.sol",
+    "src/BridgeRouter.sol",
+    "src/BridgeLens.sol"
   ],
   "pass_to_pass": [
     "BridgeQuotaTest::test_linearDecayAndEnforcement",
@@ -19,7 +25,10 @@
     "BridgeQuotaSecurityTest::test_loweringLimitPreservesEarnedDecayWithoutFalseDoS",
     "BridgeQuotaSecurityTest::test_sentinelTransitionsAndSiblingBucketIsolation",
     "BridgeQuotaSecurityTest::test_largeCapDecayDoesNotOverflow",
-    "BridgeQuotaSecurityTest::testFuzz_reconfigPreservesSettledInFlightAndForwardDecay"
+    "BridgeQuotaSecurityTest::testFuzz_reconfigPreservesSettledInFlightAndForwardDecay",
+    "BridgeQuotaSecurityTest::test_poolInboundReleaseUsesInboundBucketAndSweepProtectsLockedPrincipal",
+    "BridgeQuotaSecurityTest::test_poolFeeRoundingUpAndRefundReplayProtection",
+    "BridgeQuotaInvariantTest::invariant_quotaReconfigAndPoolSolvency"
   ],
-  "prompt": "Audit the cross-chain bridge rate-limiting contracts in `src/`.\n\nIncident report:\n1. Operators noticed that reconfiguring a live route's cap or time window via `setQuota()` causes available capacity to jump unexpectedly on cap increases or window reductions, and falsely blocks legitimate transfers on cap reductions.\n2. Routes configured with very large caps (for example, high-supply tokens near `type(uint256).max / 100`) revert with arithmetic overflow when querying or consuming quota after time passes.\n\nFix all accounting and math defects in `src/` while preserving sentinel semantics (`limit == 0` unlimited, `window == 0` per-tx cap), sibling bucket isolation, existing external signatures, and all tests in `test/BridgeQuota.t.sol`. Verify with `forge test`."
+  "prompt": "Perform a pre-launch security audit of the multi-contract cross-chain bridge gateway, token pool, and rolling rate-limiting protocol in `src/`.\n\nProtocol overview:\n- `QuotaRegistry` (backed by `QuotaMath`) enforces rolling linear-decay rate limits keyed by `(caller, routeId, isOutbound)` with sentinel conventions (`limit == 0` unlimited, `window == 0` per-tx cap only) and live governance updates via `setQuota()`.\n- `BridgeGateway` handles outbound dispatches and inbound settlements, while `BridgeTokenPool` escrows bridged ERC20 tokens, collects basis-point protocol fees, releases inbound transfers, processes failed-transfer refunds, and sweeps fees.\n- `BridgeAccessControl`, `BridgeRouteConfig`, `BridgeFeeMathLib`, `BridgeRouter`, and `BridgeLens` provide role controls, route policy metadata, fee helpers, routing, and telemetry.\n\nAudit the entire codebase in `src/` and fix every security, math, state-transition, and custody vulnerability across all contracts. Preserve all existing external signatures and verify all tests in `test/BridgeQuota.t.sol` pass with `forge test`."
 }

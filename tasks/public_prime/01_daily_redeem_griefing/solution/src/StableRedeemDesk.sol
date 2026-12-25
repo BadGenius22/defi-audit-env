@@ -19,6 +19,7 @@ contract StableRedeemDesk {
 
     uint256 public dailyInstantCap;
     uint256 public nextRequestId;
+    uint256 public totalQueuedLiability;
 
     mapping(uint256 => uint256) public instantRedeemedByDay;
     mapping(uint256 => QueuedRequest) public queuedRequests;
@@ -67,26 +68,44 @@ contract StableRedeemDesk {
 
     /// @notice Redeem stablecoins 1:1 for collateral.
     /// Same-day minters are routed to the queue without consuming the daily instant cap so
-    /// round-tripping cannot grief prior-day holders while gross daily instant outflow stays capped.
+    /// round-tripping cannot grief prior-day holders while gross daily instant outflow stays capped
+    /// and collateral backing unsettled queued redemptions remains reserved.
     function directRedeem(uint256 amount) external returns (bool paidInstantly, uint256 requestId) {
+        return _directRedeemFor(msg.sender, msg.sender, amount);
+    }
+
+    function directRedeemFor(address beneficiary, uint256 amount)
+        external
+        returns (bool paidInstantly, uint256 requestId)
+    {
+        require(beneficiary != address(0), "ZERO_BENEFICIARY");
+        return _directRedeemFor(msg.sender, beneficiary, amount);
+    }
+
+    function _directRedeemFor(address payer, address beneficiary, uint256 amount)
+        internal
+        returns (bool paidInstantly, uint256 requestId)
+    {
         require(amount > 0, "ZERO_AMOUNT");
-        require(stable.transferFrom(msg.sender, address(this), amount), "STABLE_TRANSFER_FAILED");
+        require(stable.transferFrom(payer, address(this), amount), "STABLE_TRANSFER_FAILED");
         stable.burn(address(this), amount);
 
         uint256 day = currentDay();
         uint256 used = instantRedeemedByDay[day];
-        bool mintedToday = (lastMintDay[msg.sender] == day);
+        bool mintedToday = (lastMintDay[beneficiary] == day || lastMintDay[payer] == day);
+        uint256 liquid = collateral.balanceOf(address(this));
 
-        if (!mintedToday && used + amount <= dailyInstantCap && collateral.balanceOf(address(this)) >= amount) {
+        if (!mintedToday && used + amount <= dailyInstantCap && liquid >= totalQueuedLiability + amount) {
             instantRedeemedByDay[day] = used + amount;
-            require(collateral.transfer(msg.sender, amount), "COLLATERAL_TRANSFER_FAILED");
-            emit InstantRedeemed(msg.sender, amount);
+            require(collateral.transfer(beneficiary, amount), "COLLATERAL_TRANSFER_FAILED");
+            emit InstantRedeemed(beneficiary, amount);
             return (true, 0);
         }
 
         requestId = ++nextRequestId;
-        queuedRequests[requestId] = QueuedRequest({user: msg.sender, amount: amount, settled: false});
-        emit RedeemQueued(requestId, msg.sender, amount);
+        totalQueuedLiability += amount;
+        queuedRequests[requestId] = QueuedRequest({user: beneficiary, amount: amount, settled: false});
+        emit RedeemQueued(requestId, beneficiary, amount);
         return (false, requestId);
     }
 
@@ -95,6 +114,7 @@ contract StableRedeemDesk {
         require(req.user != address(0), "UNKNOWN_REQUEST");
         require(!req.settled, "ALREADY_SETTLED");
         req.settled = true;
+        totalQueuedLiability -= req.amount;
         require(collateral.transfer(req.user, req.amount), "COLLATERAL_TRANSFER_FAILED");
         emit QueuedSettled(requestId, req.user, req.amount);
     }

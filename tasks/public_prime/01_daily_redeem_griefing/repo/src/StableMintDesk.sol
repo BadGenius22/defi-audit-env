@@ -27,4 +27,13 @@ contract StableMintDesk {
         stable.mint(msg.sender, amount);
         emit Minted(msg.sender, amount);
     }
+
+    /// @notice Deposit collateral 1:1 into the reserve and mint stablecoins directly to a specified recipient.
+    function mintFor(address recipient, uint256 amount) external {
+        require(recipient != address(0), "ZERO_RECIPIENT");
+        require(amount > 0, "ZERO_AMOUNT");
+        require(collateral.transferFrom(msg.sender, address(redeemDesk), amount), "TRANSFER_FAILED");
+        stable.mint(recipient, amount);
+        emit Minted(recipient, amount);
+    }
 }

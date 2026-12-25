@@ -4,6 +4,8 @@ pragma solidity 0.8.24;
 import {TestBase} from "./TestBase.sol";
 import {QuotaRegistry} from "../src/QuotaRegistry.sol";
 import {BridgeGateway} from "../src/BridgeGateway.sol";
+import {MockERC20} from "../src/MockERC20.sol";
+import {BridgeTokenPool} from "../src/BridgeTokenPool.sol";
 
 contract BridgeQuotaSecurityTest is TestBase {
     QuotaRegistry internal registry;
@@ -133,5 +135,74 @@ contract BridgeQuotaSecurityTest is TestBase {
             expectedAfter = expectedSettled > forwardDecay ? expectedSettled - forwardDecay : 0;
         }
         assertEq(registry.currentInFlight(address(gateway), ROUTE, true), expectedAfter, "forward mismatch");
+    }
+
+    function test_poolInboundReleaseUsesInboundBucketAndSweepProtectsLockedPrincipal() public {
+        MockERC20 tok = new MockERC20("Bridge Token", "BRG", 18);
+        BridgeTokenPool pool = new BridgeTokenPool(address(tok), address(registry), 100); // 1% fee
+        registry.setCaller(address(pool), true);
+        registry.setQuota(address(pool), ROUTE, true, 100e18, 1_000);
+        registry.setQuota(address(pool), ROUTE, false, 60e18, 1_000);
+
+        tok.mint(alice, 200e18);
+        vm.prank(alice);
+        tok.approve(address(pool), type(uint256).max);
+
+        // Lock 100e18 gross -> 1e18 fee, 99e18 locked principal, 99e18 outbound quota consumed (1e18 outbound left).
+        vm.prank(alice);
+        uint256 net = pool.lockForBridge(ROUTE, 100e18);
+        assertEq(net, 99e18, "net bridged amount mismatch");
+
+        // Sweep fees to treasury: MUST transfer only 1e18 accrued fee, NOT the 99e18 locked liquidity!
+        address treasury = address(0x4099);
+        uint256 swept = pool.sweepFees(treasury);
+        assertEq(swept, 1e18, "sweepFees must sweep only accruedFees");
+        assertEq(tok.balanceOf(treasury), 1e18, "treasury fee balance mismatch");
+        assertEq(tok.balanceOf(address(pool)), 99e18, "locked bridge principal must remain intact");
+
+        // Inbound release of 50e18 MUST consume inbound bucket (cap 60e18), NOT outbound bucket (only 1e18 left)!
+        pool.releaseFromBridge(keccak256("msg-1"), ROUTE, alice, 50e18);
+        assertEq(registry.currentInFlight(address(pool), ROUTE, false), 50e18, "inbound bucket must record 50e18");
+        assertEq(registry.currentInFlight(address(pool), ROUTE, true), 99e18, "outbound bucket must stay at 99e18");
+        assertEq(tok.balanceOf(address(pool)), 49e18, "remaining locked pool liquidity");
+
+        // Exceeding remaining inbound cap (10e18 left) must revert QUOTA_EXCEEDED.
+        vm.expectRevert(bytes("QUOTA_EXCEEDED"));
+        pool.releaseFromBridge(keccak256("msg-2"), ROUTE, alice, 15e18);
+    }
+
+    function test_poolFeeRoundingUpAndRefundReplayProtection() public {
+        MockERC20 tok = new MockERC20("Bridge Token", "BRG", 18);
+        BridgeTokenPool pool = new BridgeTokenPool(address(tok), address(registry), 100); // 1% fee
+        registry.setCaller(address(pool), true);
+        registry.setQuota(address(pool), ROUTE, true, 1_000e18, 1_000);
+
+        tok.mint(alice, 1_000e18);
+        vm.prank(alice);
+        tok.approve(address(pool), type(uint256).max);
+
+        // Dust transfer of 50 wei at 1% fee must round fee UP to 1 wei (not 0 wei!).
+        vm.prank(alice);
+        uint256 netDust = pool.lockForBridge(ROUTE, 50);
+        assertEq(netDust, 49, "small transfer must pay at least 1 wei fee");
+        assertEq(pool.accruedFees(), 1, "accruedFees must capture rounded-up fee");
+
+        // Lock 100e18 -> 99e18 locked + 1e18 fee.
+        vm.prank(alice);
+        pool.lockForBridge(ROUTE, 100e18);
+        uint256 lockedBefore = pool.totalLocked();
+
+        bytes32 txId = keccak256("failed-tx-1");
+        pool.refundFailedBridge(txId, alice, 50e18);
+        assertEq(pool.totalLocked(), lockedBefore - 50e18, "refund must decrement totalLocked");
+        assertEq(
+            tok.balanceOf(address(pool)),
+            pool.totalLocked() + pool.accruedFees(),
+            "pool balance must match totalLocked + accruedFees after refund"
+        );
+
+        // Replaying same transferId MUST revert.
+        vm.expectRevert(bytes("ALREADY_REFUNDED"));
+        pool.refundFailedBridge(txId, alice, 50e18);
     }
 }

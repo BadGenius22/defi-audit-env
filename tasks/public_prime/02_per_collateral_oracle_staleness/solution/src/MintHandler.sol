@@ -21,10 +21,12 @@ contract MintHandler {
 
     function mintFor(address user, address collateral, uint256 collateralAmount) external returns (uint256 stableOut) {
         require(registry.supportedCollateral(collateral), "UNSUPPORTED_COLLATERAL");
+        require(registry.mintEnabled(collateral), "MINT_DISABLED");
         require(collateralAmount > 0, "ZERO_AMOUNT");
 
         uint256 price18 = _readPrice18(registry.collateralFeed(collateral), registry.maxStalenessFor(collateral));
-        stableOut = (collateralAmount * price18) / 1e18;
+        uint8 colDec = MockERC20(collateral).decimals();
+        stableOut = (collateralAmount * price18) / (10 ** colDec);
         require(stableOut > 0, "ZERO_OUT");
 
         require(MockERC20(collateral).transferFrom(user, reserve, collateralAmount), "TRANSFER_IN_FAILED");

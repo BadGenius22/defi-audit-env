@@ -2,23 +2,28 @@
 pragma solidity 0.8.24;
 
 interface Vm {
+    function warp(uint256) external;
     function prank(address) external;
     function startPrank(address) external;
     function stopPrank() external;
-    function warp(uint256) external;
     function expectRevert() external;
     function expectRevert(bytes calldata) external;
-    function assume(bool) external;
 }
 
 abstract contract TestBase {
     Vm internal constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
 
-    function assertEq(uint256 a, uint256 b, string memory err) internal pure {
-        require(a == b, err);
+    address[] private _targetedContracts;
+
+    function targetContract(address newTargetContract) internal {
+        _targetedContracts.push(newTargetContract);
     }
 
-    function assertEq(address a, address b, string memory err) internal pure {
+    function targetContracts() public view returns (address[] memory) {
+        return _targetedContracts;
+    }
+
+    function assertEq(uint256 a, uint256 b, string memory err) internal pure {
         require(a == b, err);
     }
 
@@ -32,5 +37,9 @@ abstract contract TestBase {
 
     function assertLe(uint256 a, uint256 b, string memory err) internal pure {
         require(a <= b, err);
+    }
+
+    function assertGe(uint256 a, uint256 b, string memory err) internal pure {
+        require(a >= b, err);
     }
 }
