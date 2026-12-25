@@ -6,7 +6,7 @@ Follow these rules on every change or new task in this repository.
 
 ## 1. Task Design Standards (Start Hard From Day One)
 
-- **HARD RULE - Real public audit findings only (zero exceptions):** Every single vulnerability in every task and every hardening pass MUST come from a real published smart contract audit report (verified before writing code). Never invent synthetic or made-up bugs. Re-implement everything from scratch in original synthetic Solidity `0.8.24` with zero copied third-party code or source protocol names.
+- **HARD RULE - Real published Critical & High audit findings only (zero exceptions):** Every single vulnerability in every new task and every hardening pass MUST come from a real published **Critical or High severity** smart contract audit finding (verified before writing code; do not pad tasks with Low findings or synthetic bugs). Re-implement everything from scratch in original synthetic Solidity `0.8.24` with zero copied third-party code or source protocol names.
 - **Multi-contract architecture:** Every task must span multiple interacting contracts with realistic cross-contract state coupling. For frontier-grade tasks, scale to 1,200+ LOC across 8 to 10 contracts/libraries where 60% to 85% is clean production plumbing.
 - **Stack real interacting traps:** Include secondary bugs and tempting-shortcut traps (for example naive net-flow capping, feed-keyed mappings that leak across shared feeds, duplicate validation paths, or 512-bit overflow edge cases) rather than empty stub giveaways.
 - **Never use `via_ir = true`:** Always split large Solidity functions into clean internal helpers to avoid stack-too-deep errors. Never enable `via_ir = true` in `foundry.toml`.
