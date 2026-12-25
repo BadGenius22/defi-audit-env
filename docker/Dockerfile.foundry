@@ -1,0 +1,22 @@
+# syntax=docker/dockerfile:1
+FROM python:3.12-slim-bookworm
+
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ca-certificates curl git \
+  && rm -rf /var/lib/apt/lists/*
+
+ENV FOUNDRY_DIR=/usr/local/foundry \
+    XDG_DATA_HOME=/usr/local/share
+ENV PATH="/usr/local/foundry/bin:${PATH}"
+
+# Install Foundry and pre-cache solc 0.8.24 for deterministic offline execution.
+RUN curl -L https://foundry.paradigm.xyz | bash \
+  && /usr/local/foundry/bin/foundryup \
+  && mkdir -p /tmp/solc-warmup/src \
+  && printf '[profile.default]\nsrc="src"\nsolc_version="0.8.24"\n' > /tmp/solc-warmup/foundry.toml \
+  && printf '// SPDX-License-Identifier: MIT\npragma solidity 0.8.24;\ncontract Warm {}\n' > /tmp/solc-warmup/src/Warm.sol \
+  && (cd /tmp/solc-warmup && forge build) \
+  && rm -rf /tmp/solc-warmup \
+  && chmod -R a+rX /usr/local/foundry /usr/local/share/svm
+
+WORKDIR /app
