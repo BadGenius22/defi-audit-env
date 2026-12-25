@@ -11,8 +11,8 @@ Contamination-free DeFi smart contract security RL environments packaged for Pri
 ## Usage
 ```bash
 # Build & push the base Foundry image first (from repo root):
-docker build -f docker/Dockerfile.foundry -t ghcr.io/<your-user>/defi-audit-foundry:0.1.0 .
-docker push ghcr.io/<your-user>/defi-audit-foundry:0.1.0
+docker build -f docker/Dockerfile.foundry -t ghcr.io/badgenius22/defi-audit-foundry:0.1.0 .
+docker push ghcr.io/badgenius22/defi-audit-foundry:0.1.0
 
 # Install locally and push to Prime Intellect Environments Hub:
 cd adapters/prime_verifiers

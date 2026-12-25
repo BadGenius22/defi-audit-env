@@ -69,8 +69,8 @@ The `adapters/prime_verifiers` package bundles `tasks/public_prime/` directly in
 
 ```bash
 # 1. Build and push the offline Foundry base image
-docker build -f docker/Dockerfile.foundry -t ghcr.io/<your-user>/defi-audit-foundry:0.1.0 .
-docker push ghcr.io/<your-user>/defi-audit-foundry:0.1.0
+docker build -f docker/Dockerfile.foundry -t ghcr.io/badgenius22/defi-audit-foundry:0.1.0 .
+docker push ghcr.io/badgenius22/defi-audit-foundry:0.1.0
 
 # 2. Build the self-contained wheel
 cd adapters/prime_verifiers
