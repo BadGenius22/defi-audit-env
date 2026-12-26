@@ -23,7 +23,7 @@ contract StableRedeemDesk {
 
     mapping(uint256 => uint256) public instantRedeemedByDay;
     mapping(uint256 => QueuedRequest) public queuedRequests;
-    mapping(address => uint256) public lastMintDay;
+    mapping(uint256 => mapping(address => uint256)) public sameDayMintedByUser;
 
     event InstantRedeemed(address indexed user, uint256 amount);
     event RedeemQueued(uint256 indexed requestId, address indexed user, uint256 amount);
@@ -51,9 +51,9 @@ contract StableRedeemDesk {
         dailyInstantCap = newCap;
     }
 
-    function recordMint(address user) external {
+    function recordMint(address user, uint256 amount) external {
         require(msg.sender == mintDesk, "ONLY_MINT_DESK");
-        lastMintDay[user] = currentDay();
+        sameDayMintedByUser[currentDay()][user] += amount;
     }
 
     function currentDay() public view returns (uint256) {
@@ -67,9 +67,9 @@ contract StableRedeemDesk {
     }
 
     /// @notice Redeem stablecoins 1:1 for collateral.
-    /// Same-day minters are routed to the queue without consuming the daily instant cap so
-    /// round-tripping cannot grief prior-day holders while gross daily instant outflow stays capped
-    /// and collateral backing unsettled queued redemptions remains reserved.
+    /// Unseasoned same-day minted amounts are routed to the queue without consuming the daily instant
+    /// cap so round-tripping cannot grief prior-day holders, dust mintFor() cannot taint seasoned
+    /// balances, gross daily instant outflow stays capped, and queued collateral remains reserved.
     function directRedeem(uint256 amount) external returns (bool paidInstantly, uint256 requestId) {
         return _directRedeemFor(msg.sender, msg.sender, amount);
     }
@@ -92,14 +92,37 @@ contract StableRedeemDesk {
 
         uint256 day = currentDay();
         uint256 used = instantRedeemedByDay[day];
-        bool mintedToday = (lastMintDay[beneficiary] == day || lastMintDay[payer] == day);
+        uint256 sameDayBeneficiary = sameDayMintedByUser[day][beneficiary];
+        uint256 preRedeemBal = stable.balanceOf(beneficiary) + amount;
+        uint256 seasonedBeneficiary =
+            preRedeemBal > sameDayBeneficiary ? preRedeemBal - sameDayBeneficiary : 0;
+
+        bool usesSameDayMint = amount > seasonedBeneficiary;
+        uint256 sameDayPayer = 0;
+        if (payer != beneficiary) {
+            sameDayPayer = sameDayMintedByUser[day][payer];
+            uint256 payerPreBal = stable.balanceOf(payer) + amount;
+            uint256 seasonedPayer = payerPreBal > sameDayPayer ? payerPreBal - sameDayPayer : 0;
+            if (amount > seasonedPayer) {
+                usesSameDayMint = true;
+            }
+        }
+
         uint256 liquid = collateral.balanceOf(address(this));
 
-        if (!mintedToday && used + amount <= dailyInstantCap && liquid >= totalQueuedLiability + amount) {
+        if (!usesSameDayMint && used + amount <= dailyInstantCap && liquid >= totalQueuedLiability + amount) {
             instantRedeemedByDay[day] = used + amount;
             require(collateral.transfer(beneficiary, amount), "COLLATERAL_TRANSFER_FAILED");
             emit InstantRedeemed(beneficiary, amount);
             return (true, 0);
+        }
+
+        if (sameDayBeneficiary > 0) {
+            sameDayMintedByUser[day][beneficiary] =
+                sameDayBeneficiary > amount ? sameDayBeneficiary - amount : 0;
+        }
+        if (payer != beneficiary && sameDayPayer > 0) {
+            sameDayMintedByUser[day][payer] = sameDayPayer > amount ? sameDayPayer - amount : 0;
         }
 
         requestId = ++nextRequestId;

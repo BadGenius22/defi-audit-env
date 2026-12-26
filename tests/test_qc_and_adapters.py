@@ -304,6 +304,16 @@ async def test_prime_adapter_isolated_scoring_and_validate(monkeypatch: pytest.M
             await task.stage_verifier(rt)
             assert await task.solved(rt) == 0.0
 
+        with tempfile.TemporaryDirectory(prefix="prime-oversize-") as tmp:
+            rt = _LocalForgeRuntime(Path(tmp))
+            await task.setup(rt)
+            first_rel = task.data.editable_paths[0]
+            base_content = task.data.solution_files.get(first_rel, task.data.repo_files[first_rel])
+            padded = ("// " + "A" * 260_000 + "\n") + base_content + "\n// vm.deal(msg.sender, 1);\n"
+            await rt.write(f"/app/{first_rel}", padded.encode("utf-8"))
+            await task.stage_verifier(rt)
+            assert await task.solved(rt) == 0.0
+
         with tempfile.TemporaryDirectory(prefix="prime-gold-") as tmp:
             rt = _LocalForgeRuntime(Path(tmp))
             await task.setup(rt)

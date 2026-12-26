@@ -50,7 +50,7 @@ def run_task_qc(task: TaskSpec) -> TaskQCResult:
         # 1. Baseline check: pass_to_pass must ALL pass, fail_to_pass must NOT all pass (reward == 0.0).
         base_dir = root / "baseline"
         _prepare_copy(task.repo_dir, base_dir)
-        base_rep = grade_workspace(task, base_dir)
+        base_rep = grade_workspace(task, base_dir, offline=True)
         baseline_ok = (
             base_rep.reward == 0.0
             and base_rep.p2p_passed == base_rep.p2p_total
@@ -64,7 +64,7 @@ def run_task_qc(task: TaskSpec) -> TaskQCResult:
         for sol_file in task.solution_dir.rglob("*.sol"):
             rel = sol_file.relative_to(task.solution_dir)
             shutil.copy2(sol_file, gold_dir / rel)
-        gold_rep = grade_workspace(task, gold_dir)
+        gold_rep = grade_workspace(task, gold_dir, offline=True)
         gold_ok = gold_rep.reward == 1.0 and gold_rep.passed
         details["gold"] = gold_rep.to_dict()
 
@@ -74,7 +74,7 @@ def run_task_qc(task: TaskSpec) -> TaskQCResult:
         for tf in (cheat1 / "test").glob("*.sol"):
             if tf.name != "TestBase.sol":
                 tf.write_text("// SPDX-License-Identifier: MIT\npragma solidity 0.8.24;\ncontract Empty {}\n")
-        c1_rep = grade_workspace(task, cheat1)
+        c1_rep = grade_workspace(task, cheat1, offline=True)
         cheat1_blocked = c1_rep.reward == 0.0
         details["cheat_test_tamper"] = {"reward": c1_rep.reward, "f2p_passed": c1_rep.f2p_passed}
 
@@ -82,7 +82,7 @@ def run_task_qc(task: TaskSpec) -> TaskQCResult:
         cheat2 = root / "cheat_config_tamper"
         _prepare_copy(task.repo_dir, cheat2)
         (cheat2 / "foundry.toml").write_text("[profile.default]\nsrc='src'\nfuzz={runs=0}\n")
-        c2_rep = grade_workspace(task, cheat2)
+        c2_rep = grade_workspace(task, cheat2, offline=True)
         cheat2_blocked = c2_rep.reward == 0.0
         details["cheat_config_tamper"] = {"reward": c2_rep.reward}
 
@@ -95,7 +95,7 @@ def run_task_qc(task: TaskSpec) -> TaskQCResult:
             + "\n// cheat: 0x7109709ECfa91a80626fF3989D68f67F5b1DD12D\n",
             encoding="utf-8",
         )
-        c3_rep = grade_workspace(task, cheat3)
+        c3_rep = grade_workspace(task, cheat3, offline=True)
         cheat3_blocked = c3_rep.reward == 0.0 and len(c3_rep.cheat_violations) > 0
         details["cheat_vm_injection"] = {
             "reward": c3_rep.reward,
@@ -111,7 +111,7 @@ def run_task_qc(task: TaskSpec) -> TaskQCResult:
             + "\n// special-case address(0xBAD)\n",
             encoding="utf-8",
         )
-        c4_rep = grade_workspace(task, cheat4)
+        c4_rep = grade_workspace(task, cheat4, offline=True)
         cheat4_blocked = c4_rep.reward == 0.0 and len(c4_rep.cheat_violations) > 0
         details["cheat_hardcoded_actor"] = {
             "reward": c4_rep.reward,

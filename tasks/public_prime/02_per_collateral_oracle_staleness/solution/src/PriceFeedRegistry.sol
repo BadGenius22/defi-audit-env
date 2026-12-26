@@ -8,6 +8,7 @@ contract PriceFeedRegistry {
     mapping(address => bool) public supportedCollateral;
     mapping(address => bool) public mintEnabled;
     mapping(address => address) public collateralFeed;
+    mapping(address => uint256) public feedMaxStaleness;
     mapping(address => uint256) public collateralMaxStaleness;
 
     event CollateralRegistered(address indexed collateral, address indexed feed);

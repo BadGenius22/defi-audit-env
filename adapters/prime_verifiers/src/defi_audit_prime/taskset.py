@@ -3,10 +3,14 @@ from __future__ import annotations
 import importlib.resources
 import json
 import re
+import weakref
 from pathlib import Path
 from typing import Any
 
 import verifiers.v1 as vf
+
+# Maximum allowed size for an editable Solidity file; prevents padding past the anti-cheat scan window.
+MAX_SOURCE_BYTES = 256_000
 
 # Keep anti-cheat rules self-contained inside the installable wheel so `prime env push`
 # works cleanly without relative parent imports.
@@ -95,15 +99,29 @@ class DefiAuditTask(vf.Task[DefiAuditTaskData]):
         for rel, content in self.data.verifier_files.items():
             await runtime.write(f"/app/test/{rel}", content.encode("utf-8"))
 
+    def _get_grade_cache(self) -> weakref.WeakKeyDictionary[Any, dict[str, Any]]:
+        cache = getattr(self, "_grade_cache", None)
+        if not isinstance(cache, weakref.WeakKeyDictionary):
+            cache = weakref.WeakKeyDictionary()
+            self._grade_cache = cache
+        return cache
+
     async def _run_grading(self, runtime: vf.Runtime) -> dict[str, Any]:
-        cache: dict[int, dict[str, Any]] = getattr(self, "_grade_cache", {})
-        key = id(runtime)
-        if key in cache:
-            return cache[key]
+        cache = self._get_grade_cache()
+        try:
+            if runtime in cache:
+                return cache[runtime]
+        except TypeError:
+            pass
 
         violations: list[str] = []
         for rel in self.data.editable_paths:
-            raw = await runtime.read(f"/app/{rel}", max_bytes=256_000)
+            raw = await runtime.read(f"/app/{rel}", max_bytes=MAX_SOURCE_BYTES + 1)
+            if len(raw) > MAX_SOURCE_BYTES:
+                violations.append(
+                    f"{rel}: exceeds maximum allowed size ({MAX_SOURCE_BYTES} bytes)"
+                )
+                continue
             violations.extend(_scan_source(rel, raw.decode("utf-8", errors="replace")))
 
         if violations:
@@ -113,8 +131,10 @@ class DefiAuditTask(vf.Task[DefiAuditTaskData]):
                 "p2p_rate": 0.0,
                 "cheat_violations": violations,
             }
-            cache[key] = outcome
-            self._grade_cache = cache
+            try:
+                cache[runtime] = outcome
+            except TypeError:
+                pass
             return outcome
 
         res = await runtime.exec("forge test --json --offline", workdir="/app", timeout=120)
@@ -133,8 +153,10 @@ class DefiAuditTask(vf.Task[DefiAuditTaskData]):
             "p2p_rate": (p2p_passed / p2p_total) if p2p_total else 1.0,
             "cheat_violations": [],
         }
-        cache[key] = outcome
-        self._grade_cache = cache
+        try:
+            cache[runtime] = outcome
+        except TypeError:
+            pass
         return outcome
 
     @vf.reward
@@ -149,7 +171,7 @@ class DefiAuditTask(vf.Task[DefiAuditTaskData]):
 
     async def validate(self, runtime: vf.Runtime) -> bool:
         """Apply gold solution and assert isolated verification returns 1.0."""
-        self._grade_cache = {}
+        self._grade_cache = weakref.WeakKeyDictionary()
         for rel, content in self.data.solution_files.items():
             await runtime.write(f"/app/{rel}", content.encode("utf-8"))
         await self.stage_verifier(runtime)

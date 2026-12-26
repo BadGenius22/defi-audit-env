@@ -25,7 +25,7 @@ contract StableMintDesk {
         require(amount > 0, "ZERO_AMOUNT");
         require(collateral.transferFrom(msg.sender, address(redeemDesk), amount), "TRANSFER_FAILED");
         stable.mint(msg.sender, amount);
-        redeemDesk.recordMint(msg.sender);
+        redeemDesk.recordMint(msg.sender, amount);
         emit Minted(msg.sender, amount);
     }
 
@@ -35,7 +35,7 @@ contract StableMintDesk {
         require(amount > 0, "ZERO_AMOUNT");
         require(collateral.transferFrom(msg.sender, address(redeemDesk), amount), "TRANSFER_FAILED");
         stable.mint(recipient, amount);
-        redeemDesk.recordMint(recipient);
+        redeemDesk.recordMint(recipient, amount);
         emit Minted(recipient, amount);
     }
 }
